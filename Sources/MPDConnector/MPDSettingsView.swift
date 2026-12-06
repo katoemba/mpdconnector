@@ -450,54 +450,46 @@ public struct MPDSettingsView: View {
                 }
                 .accessibilityElement(children: .combine)
                 
+                #if os(macOS)
                 HStack(spacing: 25){
                     Spacer()
-                    
+
                     Button(String(localized: "Update Database", bundle: .module)) {
-                        Task {
-                            performingDBAction = true
-                            do {
-                                if let browse = player.browse as? MPDBrowse {
-                                    _ = try await browse.updateDB()
-                                    // refresh status and stats
-                                    databaseStatusText = (try? await browse.databaseStatus()) ?? ""
-                                    // try to fetch stats via status.stats()
-                                    if let stats = try? await browse.databaseStats() {
-                                        databaseArtists = "\(stats.artists)"
-                                        databaseAlbums = "\(stats.albums)"
-                                        databaseSongs = "\(stats.songs)"
-                                    }
-                                }
-                            } catch {
-                                databaseStatusText = "Error: \(error)"
-                            }
-                            performingDBAction = false
-                        }
+                        updateDatabase()
                     }
-                    
+
                     Button(String(localized: "Rescan", bundle: .module), role: .destructive) {
-                        Task {
-                            performingDBAction = true
-                            do {
-                                if let browse = player.browse as? MPDBrowse {
-                                    _ = try await browse.rescanLibrary()
-                                    databaseStatusText = (try? await browse.databaseStatus()) ?? ""
-                                    if let stats = try? await browse.databaseStats() {
-                                        databaseArtists = "\(stats.artists)"
-                                        databaseAlbums = "\(stats.albums)"
-                                        databaseSongs = "\(stats.songs)"
-                                    }
-                                }
-                            } catch {
-                                databaseStatusText = "Error: \(error)"
-                            }
-                            performingDBAction = false
-                        }
+                        rescanDatabase()
                     }
-                    
+
                     Spacer()
                 }
+                #endif
             }
+
+            #if os(iOS)
+            Section {
+                Button {
+                    updateDatabase()
+                } label: {
+                    Text("Update Database", bundle: .module)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+                .disabled(performingDBAction)
+            }
+            .listSectionSpacing(.compact)
+
+            Section {
+                Button(role: .destructive) {
+                    rescanDatabase()
+                } label: {
+                    Text("Rescan", bundle: .module)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+                .disabled(performingDBAction)
+            }
+            .listSectionSpacing(.compact)
+            #endif
         }
         .formStyle(.grouped)
         .task {
@@ -515,6 +507,45 @@ public struct MPDSettingsView: View {
         }
         .onDisappear {
             commitConnectionSettingsIfNeeded()
+        }
+    }
+
+    private func refreshDatabaseInfo(_ browse: MPDBrowse) async {
+        databaseStatusText = (try? await browse.databaseStatus()) ?? ""
+        if let stats = try? await browse.databaseStats() {
+            databaseArtists = "\(stats.artists)"
+            databaseAlbums = "\(stats.albums)"
+            databaseSongs = "\(stats.songs)"
+        }
+    }
+
+    private func updateDatabase() {
+        Task {
+            performingDBAction = true
+            do {
+                if let browse = player.browse as? MPDBrowse {
+                    _ = try await browse.updateDB()
+                    await refreshDatabaseInfo(browse)
+                }
+            } catch {
+                databaseStatusText = "Error: \(error)"
+            }
+            performingDBAction = false
+        }
+    }
+
+    private func rescanDatabase() {
+        Task {
+            performingDBAction = true
+            do {
+                if let browse = player.browse as? MPDBrowse {
+                    _ = try await browse.rescanLibrary()
+                    await refreshDatabaseInfo(browse)
+                }
+            } catch {
+                databaseStatusText = "Error: \(error)"
+            }
+            performingDBAction = false
         }
     }
 
