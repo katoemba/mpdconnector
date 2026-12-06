@@ -56,66 +56,68 @@ final public class MPDBrowse: BrowseProtocol {
     }
     
     public func search(_ search: String, limit: Int = 20, filter: [SourceType] = []) async throws -> SearchResult {
-        var searchResult = SearchResult()
-        let songs = try await mpdConnector.database.search(filter: .tagContains(tag: .title, value: search)).map {
-            Song(mpdSong: $0, attributes: attributes)
-        }
-        searchResult.songs = Array<Song>(songs.prefix(limit))
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "search", "term=\(search) limit=\(limit)") {
+            var searchResult = SearchResult()
+            let songs = try await mpdConnector.database.search(filter: .tagContains(tag: .title, value: search)).map {
+                Song(mpdSong: $0, attributes: attributes)
+            }
+            searchResult.songs = Array<Song>(songs.prefix(limit))
         
-        let albumSongs = try await mpdConnector.database.search(filter: .tagContains(tag: .album, value: search)).map {
-            Song(mpdSong: $0, attributes: attributes)
-        }
-        var albums = Set<Album>()
-        for song in albumSongs {
-            albums.insert(self.createAlbumFromSong(song))
-        }
-        searchResult.albums = Array<Album>(albums.prefix(limit))
+            let albumSongs = try await mpdConnector.database.search(filter: .tagContains(tag: .album, value: search)).map {
+                Song(mpdSong: $0, attributes: attributes)
+            }
+            var albums = Set<Album>()
+            for song in albumSongs {
+                albums.insert(self.createAlbumFromSong(song))
+            }
+            searchResult.albums = Array<Album>(albums.prefix(limit))
         
-        let artistSongs = try await mpdConnector.database.search(filter: .tagContains(tag: .artist, value: search)).map {
-            Song(mpdSong: $0, attributes: attributes)
-        }
-        var artists = Set<Artist>()
-        for song in artistSongs {
-            artists.insert(self.createArtistFromSong(song))
-        }
-        searchResult.artists = Array<Artist>(artists.prefix(limit))
+            let artistSongs = try await mpdConnector.database.search(filter: .tagContains(tag: .artist, value: search)).map {
+                Song(mpdSong: $0, attributes: attributes)
+            }
+            var artists = Set<Artist>()
+            for song in artistSongs {
+                artists.insert(self.createArtistFromSong(song))
+            }
+            searchResult.artists = Array<Artist>(artists.prefix(limit))
         
-        if let performerMpdStrings = try? await mpdConnector.database.search(filter: .tagContains(tag: .performer, value: search)) {
-            let performerStrings = performerMpdStrings.compactMap({
-                $0.performer
-            })
-            var performers = Set<Artist>()
-            for entry in performerStrings {
-                for performer in Artist.splitPerformerString(entry).filter({ $0.lowercased().contains(search.lowercased())}) {
-                    performers.insert(Artist(id: performer, type: .performer, source: .Local, name: performer))
+            if let performerMpdStrings = try? await mpdConnector.database.search(filter: .tagContains(tag: .performer, value: search)) {
+                let performerStrings = performerMpdStrings.compactMap({
+                    $0.performer
+                })
+                var performers = Set<Artist>()
+                for entry in performerStrings {
+                    for performer in Artist.splitPerformerString(entry).filter({ $0.lowercased().contains(search.lowercased())}) {
+                        performers.insert(Artist(id: performer, type: .performer, source: .Local, name: performer))
+                    }
                 }
+                searchResult.performers = Array<Artist>(performers.prefix(limit))
             }
-            searchResult.performers = Array<Artist>(performers.prefix(limit))
-        }
 
-        if let conductorMpdSongs = try? await mpdConnector.database.search(filter: .tagContains(tag: .conductor, value: search)) {
-            let conductorSongs = conductorMpdSongs.map {
-                Song(mpdSong: $0, attributes: attributes)
+            if let conductorMpdSongs = try? await mpdConnector.database.search(filter: .tagContains(tag: .conductor, value: search)) {
+                let conductorSongs = conductorMpdSongs.map {
+                    Song(mpdSong: $0, attributes: attributes)
+                }
+                var conductors = Set<Artist>()
+                for song in conductorSongs {
+                    conductors.insert(self.createArtistFromSong(song, type: .conductor))
+                }
+                searchResult.conductors = Array<Artist>(conductors.prefix(limit))
             }
-            var conductors = Set<Artist>()
-            for song in conductorSongs {
-                conductors.insert(self.createArtistFromSong(song, type: .conductor))
-            }
-            searchResult.conductors = Array<Artist>(conductors.prefix(limit))
-        }
 
-        if let composerMpdSongs = try? await mpdConnector.database.search(filter: .tagContains(tag: .composer, value: search)) {
-            let composerSongs = composerMpdSongs.map {
-                Song(mpdSong: $0, attributes: attributes)
+            if let composerMpdSongs = try? await mpdConnector.database.search(filter: .tagContains(tag: .composer, value: search)) {
+                let composerSongs = composerMpdSongs.map {
+                    Song(mpdSong: $0, attributes: attributes)
+                }
+                var composers = Set<Artist>()
+                for song in composerSongs {
+                    composers.insert(self.createArtistFromSong(song, type: .composer))
+                }
+                searchResult.composers = Array<Artist>(composers.prefix(limit))
             }
-            var composers = Set<Artist>()
-            for song in composerSongs {
-                composers.insert(self.createArtistFromSong(song, type: .composer))
-            }
-            searchResult.composers = Array<Artist>(composers.prefix(limit))
-        }
 
-        return searchResult
+            return searchResult
+        }
     }
     
     /// Return an array of songs for an artist and optional album. This will search through both artist and albumartist.
@@ -171,29 +173,35 @@ final public class MPDBrowse: BrowseProtocol {
     /// - Parameter artist: An optional Artist object, allowing to filter the songs by a specific artist
     /// - Returns: an observable array of Song objects
     public func songsOnAlbum(_ album: Album) async throws -> [Song] {
-        try await self.songsForArtistAndOrAlbum(artist: Artist(id: album.artist, type: .artist, source: .Local, name: album.artist),
-                                      album: album.title)
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "songs on album", "title=\(album.title)") {
+            try await self.songsForArtistAndOrAlbum(artist: Artist(id: album.artist, type: .artist, source: .Local, name: album.artist),
+                                          album: album.title)
+        }
     }
 
     public func songsByArtist(_ artist: Artist) async throws -> [Song] {
-        try await self.songsForArtistAndOrAlbum(artist: artist)
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "songs by artist", "name=\(artist.name)") {
+            try await self.songsForArtistAndOrAlbum(artist: artist)
+        }
     }
     
     public func randomSongs(count: Int) async throws -> [Song] {
-        let uris = try await self.mpdConnector.database.listall(path: "/")
-        var songs = [Song]()
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "random songs", "count=\(count)") {
+            let uris = try await self.mpdConnector.database.listall(path: "/")
+            var songs = [Song]()
         
-        while uris.count > 0, songs.count < 100 {
-            let item = uris.randomElement()
+            while uris.count > 0, songs.count < 100 {
+                let item = uris.randomElement()
             
-            if case let .file(path) = item {
-                var song = Song()
-                song.id = path
-                songs.append(song)
+                if case let .file(path) = item {
+                    var song = Song()
+                    song.id = path
+                    songs.append(song)
+                }
             }
-        }
         
-        return songs
+            return songs
+        }
     }
     
     private func createArtistFromSong(_ song: Song, type: ArtistType = .artist) -> Artist {
@@ -261,44 +269,48 @@ final public class MPDBrowse: BrowseProtocol {
     }
 
     public func albumsByDecade(_ decade: Int) async throws -> [Album] {
-        var albums = Set<Album>()
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "albums by decade", "decade=\(decade)") {
+            var albums = Set<Album>()
         
-        var commands = [any CommandExecutor]()
-        for yearOffset in 0..<10 {
-            commands.append(self.mpdConnector.database.searchExecutor(filter: .tagContains(tag: .date, value: "\(decade+yearOffset)")))
-        }
-        try await self.mpdConnector.batchCommand(commands)
-        
-        for command in commands {
-            guard let songs = try command.processResults() as? [MPDSong], songs.count > 0 else {
-                continue
+            var commands = [any CommandExecutor]()
+            for yearOffset in 0..<10 {
+                commands.append(self.mpdConnector.database.searchExecutor(filter: .tagContains(tag: .date, value: "\(decade+yearOffset)")))
             }
+            try await self.mpdConnector.batchCommand(commands)
+        
+            for command in commands {
+                guard let songs = try command.processResults() as? [MPDSong], songs.count > 0 else {
+                    continue
+                }
 
-            for song in songs {
-                albums.insert(albumFromSong(Song(mpdSong: song, attributes: attributes)))
+                for song in songs {
+                    albums.insert(albumFromSong(Song(mpdSong: song, attributes: attributes)))
+                }
             }
-        }
         
-        return Array(albums).sorted(by: { $0.year < $1.year })
+            return Array(albums).sorted(by: { $0.year < $1.year })
+        }
     }
 
     public func songsByDecade(_ decade: Int) async throws -> [Song] {
-        var commands = [any CommandExecutor]()
-        for yearOffset in 0..<10 {
-            commands.append(self.mpdConnector.database.searchExecutor(filter: .tagContains(tag: .date, value: "\(decade+yearOffset)")))
-        }
-        try await self.mpdConnector.batchCommand(commands)
-        
-        var results = [Song]()
-        for command in commands {
-            guard let songs = try command.processResults() as? [MPDSong], songs.count > 0 else {
-                continue
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "songs by decade", "decade=\(decade)") {
+            var commands = [any CommandExecutor]()
+            for yearOffset in 0..<10 {
+                commands.append(self.mpdConnector.database.searchExecutor(filter: .tagContains(tag: .date, value: "\(decade+yearOffset)")))
             }
-
-            results += songs.map { Song(mpdSong: $0, attributes: attributes) }
-        }
+            try await self.mpdConnector.batchCommand(commands)
         
-        return Array(results).sorted(by: { $0.year < $1.year })
+            var results = [Song]()
+            for command in commands {
+                guard let songs = try command.processResults() as? [MPDSong], songs.count > 0 else {
+                    continue
+                }
+
+                results += songs.map { Song(mpdSong: $0, attributes: attributes) }
+            }
+        
+            return Array(results).sorted(by: { $0.year < $1.year })
+        }
     }
 
     public func recentAlbums() async throws -> [Album] {
@@ -306,25 +318,29 @@ final public class MPDBrowse: BrowseProtocol {
     }
 
     public func recentAlbums(numberOfAlbums: Int) async throws -> [Album] {
-        let mpdConnector = self.mpdConnector
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "recent albums", "count=\(numberOfAlbums)") {
+            let mpdConnector = self.mpdConnector
 
-        let songs: [Song] = try await mpdConnector.database.search(filter: .modifiedSince(value: Date(timeIntervalSinceNow: -3600 * 24 * 100))).compactMap {
-            guard let title = $0.title, title != "" else { return nil }
-            return Song(mpdSong: $0, attributes: attributes)
-        }
+            let songs: [Song] = try await mpdConnector.database.search(filter: .modifiedSince(value: Date(timeIntervalSinceNow: -3600 * 24 * 100))).compactMap {
+                guard let title = $0.title, title != "" else { return nil }
+                return Song(mpdSong: $0, attributes: attributes)
+            }
         
-        return Array(self.albumsFromSongs(songs, sort: .title).sorted {
-            $0.lastModified > $1.lastModified
+            return Array(self.albumsFromSongs(songs, sort: .title).sorted {
+                $0.lastModified > $1.lastModified
+            }
+            .prefix(numberOfAlbums))
         }
-        .prefix(numberOfAlbums))
     }
     
     public func recentSongs() async throws -> [Song] {
-        let mpdConnector = self.mpdConnector
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "recent songs", "") {
+            let mpdConnector = self.mpdConnector
 
-        return try await mpdConnector.database.search(filter: .modifiedSince(value: Date(timeIntervalSinceNow: -3600 * 24 * 100))).compactMap {
-            guard let title = $0.title, title != "" else { return nil }
-            return Song(mpdSong: $0, attributes: attributes)
+            return try await mpdConnector.database.search(filter: .modifiedSince(value: Date(timeIntervalSinceNow: -3600 * 24 * 100))).compactMap {
+                guard let title = $0.title, title != "" else { return nil }
+                return Song(mpdSong: $0, attributes: attributes)
+            }
         }
     }
         
@@ -333,43 +349,47 @@ final public class MPDBrowse: BrowseProtocol {
     }
 
     public func albums(genre: Genre?) async throws -> [Album] {
-        if mpdConnector.version < MPDConnection.Version("0.20.22") {
-            return try await fetchAlbums_below_20_22(genre: genre)
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "albums", "genre=\(genre?.name ?? "-")") {
+            if mpdConnector.version < MPDConnection.Version("0.20.22") {
+                return try await fetchAlbums_below_20_22(genre: genre)
+            }
+            else if mpdConnector.version < MPDConnection.Version("0.21.11") {
+                return try await fetchAlbums_20_22_and_above(genre: genre)
+            }
+            else {
+                return try await fetchAlbums_21_11_and_above(genre: genre)
+            }
+    //        let expression: MPDDatabase.Expression? = (genre != nil) ? .tagEquals(tag: .genre, value: genre!.id) : nil
+    //        let artists = try await self.mpdConnector.database.list(type: .album, filter: expression, groupBy: [.albumArtist, .albumArtistSort, .date])
+    //        var albums = Set<Album>()
+    //        
+    //        for group in artists {
+    //            guard case let .group(artist) = group, let artistValue = artist.value else { continue }
+    //            for group in artist.children {
+    //                guard case let .group(sortArtist) = group, let sortArtistValue = sortArtist.value else { continue }
+    //                for group in sortArtist.children {
+    //                    guard case let .group(year) = group, let yearValue = year.value else { continue }
+    //                    for value in year.children {
+    //                        guard case let .value(album) = value, album != "" && artistValue != "" else { continue }
+    //                        albums.insert(Album(id: "\(artistValue):\(album)", source: .Local, location: "", title: album, artist: artistValue, year: Int(String(yearValue.prefix(4))) ?? 0, genre: [], length: 0, sortArtist: sortArtistValue))
+    //                    }
+    //                }
+    //            }
+    //        }
+    //        
+    //        return Array<Album>(albums)
         }
-        else if mpdConnector.version < MPDConnection.Version("0.21.11") {
-            return try await fetchAlbums_20_22_and_above(genre: genre)
-        }
-        else {
-            return try await fetchAlbums_21_11_and_above(genre: genre)
-        }
-//        let expression: MPDDatabase.Expression? = (genre != nil) ? .tagEquals(tag: .genre, value: genre!.id) : nil
-//        let artists = try await self.mpdConnector.database.list(type: .album, filter: expression, groupBy: [.albumArtist, .albumArtistSort, .date])
-//        var albums = Set<Album>()
-//        
-//        for group in artists {
-//            guard case let .group(artist) = group, let artistValue = artist.value else { continue }
-//            for group in artist.children {
-//                guard case let .group(sortArtist) = group, let sortArtistValue = sortArtist.value else { continue }
-//                for group in sortArtist.children {
-//                    guard case let .group(year) = group, let yearValue = year.value else { continue }
-//                    for value in year.children {
-//                        guard case let .value(album) = value, album != "" && artistValue != "" else { continue }
-//                        albums.insert(Album(id: "\(artistValue):\(album)", source: .Local, location: "", title: album, artist: artistValue, year: Int(String(yearValue.prefix(4))) ?? 0, genre: [], length: 0, sortArtist: sortArtistValue))
-//                    }
-//                }
-//            }
-//        }
-//        
-//        return Array<Album>(albums)
     }
     
     /// Fetch an array of all songs that match a Genre
     /// - Parameter genre: a Genre to filter songs
     /// - Returns: an array of Song objects
     public func songs(genre: Genre) async throws -> [Song] {
-        let expression: MPDDatabase.Expression = .tagEquals(tag: .genre, value: genre.id)
-        let mpdSongs = try await self.mpdConnector.database.search(filter: expression)
-        return mpdSongs.map { Song(mpdSong: $0, attributes: attributes) }
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "songs by genre", "genre=\(genre.name)") {
+            let expression: MPDDatabase.Expression = .tagEquals(tag: .genre, value: genre.id)
+            let mpdSongs = try await self.mpdConnector.database.search(filter: expression)
+            return mpdSongs.map { Song(mpdSong: $0, attributes: attributes) }
+        }
     }
 
     // This is the old-fashioned way of getting data, using a double group by.
@@ -506,76 +526,78 @@ final public class MPDBrowse: BrowseProtocol {
     }
        
     public func artists(type: ArtistType) async throws -> [Artist] {
-        let filter: MPDDatabase.Expression? = nil
-        var results: [MPDDatabase.ListExecutor.GroupChild]
-        var artists = Set<Artist>()
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "artists", "type=\(type)") {
+            let filter: MPDDatabase.Expression? = nil
+            var results: [MPDDatabase.ListExecutor.GroupChild]
+            var artists = Set<Artist>()
         
-        switch type {
-        case .artist:
-            results = try await mpdConnector.database.list(type: .artist, filter: filter, groupBy: [.artistSort])
-        case .albumArtist:
-            results = try await mpdConnector.database.list(type: .albumArtist, filter: filter, groupBy: [.albumArtistSort])
-        case .performer:
-            results = try await mpdConnector.database.list(type: .performer, filter: filter, raw: true)
-        case .composer:
-            results = try await mpdConnector.database.list(type: .composer, filter: filter, raw: true)
-        case .conductor:
-            results = try await mpdConnector.database.list(type: .conductor, filter: filter, raw: true)
-        }
+            switch type {
+            case .artist:
+                results = try await mpdConnector.database.list(type: .artist, filter: filter, groupBy: [.artistSort])
+            case .albumArtist:
+                results = try await mpdConnector.database.list(type: .albumArtist, filter: filter, groupBy: [.albumArtistSort])
+            case .performer:
+                results = try await mpdConnector.database.list(type: .performer, filter: filter, raw: true)
+            case .composer:
+                results = try await mpdConnector.database.list(type: .composer, filter: filter, raw: true)
+            case .conductor:
+                results = try await mpdConnector.database.list(type: .conductor, filter: filter, raw: true)
+            }
         
-        var artistStrings: [String] = []
-        var artistSortName = [String: String]()
+            var artistStrings: [String] = []
+            var artistSortName = [String: String]()
         
-        for result in results {
-            switch result {
-            case .value(let stringValue):
-                artistStrings.append(stringValue)
+            for result in results {
+                switch result {
+                case .value(let stringValue):
+                    artistStrings.append(stringValue)
                 
-            case .raw(let pair):
-                artistStrings.append(pair.value)
+                case .raw(let pair):
+                    artistStrings.append(pair.value)
                 
-            case .group(let group):
-                for child in group.children {
-                    switch child {
-                    case let .value(value):
-                        artistStrings.append(value)
-                        if let sortValue = group.value {
-                            artistSortName[value] = sortValue
+                case .group(let group):
+                    for child in group.children {
+                        switch child {
+                        case let .value(value):
+                            artistStrings.append(value)
+                            if let sortValue = group.value {
+                                artistSortName[value] = sortValue
+                            }
+                        default:
+                            continue
                         }
-                    default:
-                        continue
                     }
                 }
             }
-        }
         
-        if type == .performer {
-            for artistString in artistStrings {
-                for performer in Artist.splitPerformerString(artistString) {
-                    artists.insert(Artist(id: performer, type: type, source: .Local, name: performer))
+            if type == .performer {
+                for artistString in artistStrings {
+                    for performer in Artist.splitPerformerString(artistString) {
+                        artists.insert(Artist(id: performer, type: type, source: .Local, name: performer))
+                    }
                 }
-            }
-        }
-        else {
-            for artistString in artistStrings {
-                if let sortValue = artistSortName[artistString] {
-                    artists.insert(Artist(id: artistString, type: type, source: .Local, name: artistString, sortName: sortValue))
-                }
-                else {
-                    artists.insert(Artist(id: artistString, type: type, source: .Local, name: artistString))
-                }
-            }
-        }
-        
-        return Array<Artist>.init(artists).sorted(by: { (lhs, rhs) -> Bool in
-            let sortOrder = lhs.sortName.caseInsensitiveCompare(rhs.sortName)
-            if sortOrder == .orderedSame {
-                return lhs.name.caseInsensitiveCompare(rhs.name) == .orderedAscending
             }
             else {
-                return sortOrder == .orderedAscending
+                for artistString in artistStrings {
+                    if let sortValue = artistSortName[artistString] {
+                        artists.insert(Artist(id: artistString, type: type, source: .Local, name: artistString, sortName: sortValue))
+                    }
+                    else {
+                        artists.insert(Artist(id: artistString, type: type, source: .Local, name: artistString))
+                    }
+                }
             }
-        })
+        
+            return Array<Artist>.init(artists).sorted(by: { (lhs, rhs) -> Bool in
+                let sortOrder = lhs.sortName.caseInsensitiveCompare(rhs.sortName)
+                if sortOrder == .orderedSame {
+                    return lhs.name.caseInsensitiveCompare(rhs.name) == .orderedAscending
+                }
+                else {
+                    return sortOrder == .orderedAscending
+                }
+            })
+        }
     }
 
     public func artists(genre: Genre) async -> [Artist] {
@@ -611,14 +633,16 @@ final public class MPDBrowse: BrowseProtocol {
     ///
     /// - Returns: an observable array of playlists, order by name
     public func playlists() async throws -> [Playlist] {
-        let playlists = try await self.mpdConnector.playlist.listplaylists()
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "list playlists", "") {
+            let playlists = try await self.mpdConnector.playlist.listplaylists()
         
-        return playlists.map {
-            Playlist(id: $0.name, source: .Local, name: $0.name, lastModified: $0.lastmodified)
+            return playlists.map {
+                Playlist(id: $0.name, source: .Local, name: $0.name, lastModified: $0.lastmodified)
+            }
+            .sorted(by: { (lhs, rhs) -> Bool in
+                return lhs.name.caseInsensitiveCompare(rhs.name) == .orderedAscending
+            })
         }
-        .sorted(by: { (lhs, rhs) -> Bool in
-            return lhs.name.caseInsensitiveCompare(rhs.name) == .orderedAscending
-        })
     }
     
     /// Asynchronously get all songs in a playlist
@@ -626,30 +650,40 @@ final public class MPDBrowse: BrowseProtocol {
     /// - Parameter playlist: the playlst to get the songs for
     /// - Returns: an observable array of Song objects
     public func songsInPlaylist(_ playlist: Playlist) async throws -> [Song] {
-        let songs = try await mpdConnector.playlist.listplaylistinfo(name: playlist.name)
-        return songs
-            .map {
-                Song(mpdSong: $0, attributes: attributes, forcePlayqueueId: true)
-            }
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "songs in playlist", "name=\(playlist.name)") {
+            let songs = try await mpdConnector.playlist.listplaylistinfo(name: playlist.name)
+            return songs
+                .map {
+                    Song(mpdSong: $0, attributes: attributes, forcePlayqueueId: true)
+                }
+        }
     }
     
     /// Delete a playlist
     ///
     /// - Parameter playlist: the playlist to delete
     public func delete(_ playlist: Playlist) async throws {
-        try await mpdConnector.playlist.rm(name: playlist.id)
+        try await MPDLog.logged(MPDLog.library, level: .info, player: identification, "delete playlist", "name=\(playlist.name)") {
+            try await mpdConnector.playlist.rm(name: playlist.id)
+        }
     }
     
     public func addSong(_ song: Song, playlist: Playlist) async throws {
-        try await mpdConnector.playlist.playlistadd(name: playlist.name, uri: song.location)
+        try await MPDLog.logged(MPDLog.library, level: .info, player: identification, "playlistadd", "playlist=\(playlist.name) uri=\(song.location)") {
+            try await mpdConnector.playlist.playlistadd(name: playlist.name, uri: song.location)
+        }
     }
 
     public func removeSongAtIndex(_ index: Int, fromPlaylist playlist: Playlist) async throws {
-        try await mpdConnector.playlist.playlistdelete(name: playlist.name, songpos: UInt(index))
+        try await MPDLog.logged(MPDLog.library, level: .info, player: identification, "playlistdelete", "playlist=\(playlist.name) pos=\(index)") {
+            try await mpdConnector.playlist.playlistdelete(name: playlist.name, songpos: UInt(index))
+        }
     }
 
     public func moveSongAtIndex(_ index: Int, to: Int, playlist: Playlist) async throws {
-        try await mpdConnector.playlist.playlistmove(name: playlist.name, from: UInt(index), to: UInt(to))
+        try await MPDLog.logged(MPDLog.library, level: .info, player: identification, "playlistmove", "playlist=\(playlist.name) from=\(index) to=\(to)") {
+            try await mpdConnector.playlist.playlistmove(name: playlist.name, from: UInt(index), to: UInt(to))
+        }
     }
 
     /// Rename a playlist
@@ -658,20 +692,24 @@ final public class MPDBrowse: BrowseProtocol {
     ///   - playlist: the playlist to rename
     ///   - newName: the new name to give to the playlist
     public func rename(_ playlist: Playlist, newName: String) async throws {
-        try await mpdConnector.playlist.rename(name: playlist.id, newName: newName)
+        try await MPDLog.logged(MPDLog.library, level: .info, player: identification, "rename playlist", "name=\(playlist.name) newName=\(newName)") {
+            try await mpdConnector.playlist.rename(name: playlist.id, newName: newName)
+        }
     }
     
     /// Fetch an array of genres
     ///
     /// - Returns: an observable String array of genre names
     public func genres() async throws -> [Genre] {
-        let genres = try await mpdConnector.database.list(type: .genre, raw: true)
-        return genres.compactMap {
-            switch $0 {
-            case let .raw(genre):
-                return Genre(id: genre.value, source: .Local, name: genre.value)
-            default:
-                return nil
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "list genres", "") {
+            let genres = try await mpdConnector.database.list(type: .genre, raw: true)
+            return genres.compactMap {
+                switch $0 {
+                case let .raw(genre):
+                    return Genre(id: genre.value, source: .Local, name: genre.value)
+                default:
+                    return nil
+                }
             }
         }
     }
@@ -680,21 +718,23 @@ final public class MPDBrowse: BrowseProtocol {
     ///
     /// - Returns: an observable String array of genre names
     func fetchFolderContents(parentFolder: Folder? = nil) async throws -> [FolderContent] {
-        try await mpdConnector.database.lsinfo(uri: parentFolder?.path)
-            .compactMap {
-                switch $0 {
-                case let .song(song):
-                    return FolderContent.song(Song(mpdSong: song, attributes: attributes))
-                case let .playlist(playlist, lastModified):
-                    return FolderContent.playlist(Playlist(id: playlist, source: .Local, name: playlist, lastModified: lastModified ?? Date()))
-                case let .directory(directory, _):
-                    let components = directory.split(separator: "/")
-                    if let folderName = components.last {
-                        return FolderContent.folder(Folder(id: directory, source: .Local, path: directory, name: String(folderName)))
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "list folder", "name=\(parentFolder?.name ?? "root")") {
+            try await mpdConnector.database.lsinfo(uri: parentFolder?.path)
+                .compactMap {
+                    switch $0 {
+                    case let .song(song):
+                        return FolderContent.song(Song(mpdSong: song, attributes: attributes))
+                    case let .playlist(playlist, lastModified):
+                        return FolderContent.playlist(Playlist(id: playlist, source: .Local, name: playlist, lastModified: lastModified ?? Date()))
+                    case let .directory(directory, _):
+                        let components = directory.split(separator: "/")
+                        if let folderName = components.last {
+                            return FolderContent.folder(Folder(id: directory, source: .Local, path: directory, name: String(folderName)))
+                        }
+                        return nil
                     }
-                    return nil
                 }
-            }
+        }
     }
     
     /// Get an Artist object for the artist performing a particular song
@@ -786,101 +826,115 @@ final public class MPDBrowse: BrowseProtocol {
     }
     
     func updateDB() async throws -> Int {
-        try await mpdConnector.database.update(path: nil)
+        return try await MPDLog.logged(MPDLog.library, level: .info, player: identification, "update database", "") {
+            try await mpdConnector.database.update(path: nil)
+        }
     }
 
     func rescanLibrary() async throws -> Int {
-        try await mpdConnector.database.rescan(path: nil)
+        return try await MPDLog.logged(MPDLog.library, level: .info, player: identification, "rescan database", "") {
+            try await mpdConnector.database.rescan(path: nil)
+        }
     }
 
     func databaseStatus() async throws -> String {
-        if let _ = try await mpdConnector.status.getStatus().updating_db {
-            return "Updating..."
-        }
-        else {
-            let lastUpdated = Date(timeIntervalSince1970: try await TimeInterval(mpdConnector.status.stats().db_update))
-            let dateFormatter = DateFormatter()
-            dateFormatter.dateStyle = .medium
-            dateFormatter.timeStyle = .short
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "database status", "") {
+            if let _ = try await mpdConnector.status.getStatus().updating_db {
+                return "Updating..."
+            }
+            else {
+                let lastUpdated = Date(timeIntervalSince1970: try await TimeInterval(mpdConnector.status.stats().db_update))
+                let dateFormatter = DateFormatter()
+                dateFormatter.dateStyle = .medium
+                dateFormatter.timeStyle = .short
 
-            return "Last updated: \(dateFormatter.string(from: lastUpdated))"
+                return "Last updated: \(dateFormatter.string(from: lastUpdated))"
 
+            }
         }
     }
 
     // Provide database statistics (artists, albums, songs)
     func databaseStats() async throws -> (artists: Int, albums: Int, songs: Int) {
-        let stats = try await mpdConnector.status.stats()
-        return (artists: stats.artists, albums: stats.albums, songs: stats.songs)
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "database stats", "") {
+            let stats = try await mpdConnector.status.stats()
+            return (artists: stats.artists, albums: stats.albums, songs: stats.songs)
+        }
     }
 
     /// Search for the existance a certain item
     /// - Parameter searchItem: what to search for
     /// - Returns: an observable array of results
     public func search(searchItem: SearchItem) async throws -> [FoundItem] {
-        var foundItems = Array<FoundItem>()
-        switch searchItem {
-        case let .artist(artist):
-            foundItems = try await mpdConnector.database.search(filter: .tagEquals(tag: .artist, value: artist), range: 0...100)
-                .map {
-                    FoundItem.artist(self.createArtistFromSong(Song(mpdSong: $0, attributes: attributes)))
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "search item", "") {
+            var foundItems = Array<FoundItem>()
+            switch searchItem {
+            case let .artist(artist):
+                foundItems = try await mpdConnector.database.search(filter: .tagEquals(tag: .artist, value: artist), range: 0...100)
+                    .map {
+                        FoundItem.artist(self.createArtistFromSong(Song(mpdSong: $0, attributes: attributes)))
+                    }
+            case let .artistAlbum(artist, sort):
+                let sortToUse: MPDDatabase.TagSort? = sort == .year ? .ascending(.date) : ((sort == .yearReverse) ? .descending(.date) : nil)
+                foundItems = try await mpdConnector.database.search(filter: .tagEquals(tag: .albumArtist, value: artist), sort: sortToUse, range: 0...100)
+                    .map {
+                        FoundItem.album(self.createAlbumFromSong(Song(mpdSong: $0, attributes: attributes)))
+                    }
+            case let .album(album, artist):
+                var filter: MPDDatabase.Expression
+                if let artist {
+                    filter = .and(.tagEquals(tag: .album, value: album), .tagEquals(tag: .albumArtist, value: artist))
                 }
-        case let .artistAlbum(artist, sort):
-            let sortToUse: MPDDatabase.TagSort? = sort == .year ? .ascending(.date) : ((sort == .yearReverse) ? .descending(.date) : nil)
-            foundItems = try await mpdConnector.database.search(filter: .tagEquals(tag: .albumArtist, value: artist), sort: sortToUse, range: 0...100)
-                .map {
-                    FoundItem.album(self.createAlbumFromSong(Song(mpdSong: $0, attributes: attributes)))
+                else {
+                    filter = .tagEquals(tag: .album, value: album)
                 }
-        case let .album(album, artist):
-            var filter: MPDDatabase.Expression
-            if let artist {
-                filter = .and(.tagEquals(tag: .album, value: album), .tagEquals(tag: .albumArtist, value: artist))
-            }
-            else {
-                filter = .tagEquals(tag: .album, value: album)
-            }
-            foundItems = try await mpdConnector.database.search(filter: filter, range: 0...100)
-                .map {
-                    FoundItem.album(self.createAlbumFromSong(Song(mpdSong: $0, attributes: attributes)))
-                }
-        case let .genre(genre):
-            foundItems = try await mpdConnector.database.search(filter: .tagEquals(tag: .genre, value: genre), range: 0...100)
-                .compactMap {
-                    guard let genre = $0.genre else { return nil }
+                foundItems = try await mpdConnector.database.search(filter: filter, range: 0...100)
+                    .map {
+                        FoundItem.album(self.createAlbumFromSong(Song(mpdSong: $0, attributes: attributes)))
+                    }
+            case let .genre(genre):
+                foundItems = try await mpdConnector.database.search(filter: .tagEquals(tag: .genre, value: genre), range: 0...100)
+                    .compactMap {
+                        guard let genre = $0.genre else { return nil }
                     
-                    return FoundItem.genre(Genre(id: genre, source: .Local, name: genre))
+                        return FoundItem.genre(Genre(id: genre, source: .Local, name: genre))
+                    }
+            case let .song(title, artist):
+                var filter: MPDDatabase.Expression
+                if let artist {
+                    filter = .and(.tagEquals(tag: .title, value: title), .tagEquals(tag: .albumArtist, value: artist))
                 }
-        case let .song(title, artist):
-            var filter: MPDDatabase.Expression
-            if let artist {
-                filter = .and(.tagEquals(tag: .title, value: title), .tagEquals(tag: .albumArtist, value: artist))
-            }
-            else {
-                filter = .tagEquals(tag: .title, value: title)
-            }
-            foundItems = try await mpdConnector.database.search(filter: filter, range: 0...100)
-                .map {
-                    FoundItem.album(self.createAlbumFromSong(Song(mpdSong: $0, attributes: attributes)))
+                else {
+                    filter = .tagEquals(tag: .title, value: title)
                 }
-        default:
-            break
-        }
+                foundItems = try await mpdConnector.database.search(filter: filter, range: 0...100)
+                    .map {
+                        FoundItem.album(self.createAlbumFromSong(Song(mpdSong: $0, attributes: attributes)))
+                    }
+            default:
+                break
+            }
         
-        return Array(Set(foundItems))
+            return Array(Set(foundItems))
+        }
     }
     
     /// Select a number of random songs from the collection
     /// - Parameter count: the number of songs to return
     /// - Returns: an array of songs
     public func randomSongs(_ count: Int) async throws -> [Song] {
-        try await randomSongs(count: count)
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "random songs", "count=\(count)") {
+            try await randomSongs(count: count)
+        }
     }
     
     /// Select a random album from the collection
     /// - Parameter count: the number of albums to return
     /// - Returns: an array of albums
     public func randomAlbums(_ count: Int) async throws -> [Album] {
-        try await Array(albums(genre: nil).shuffled().prefix(count))
+        return try await MPDLog.logged(MPDLog.library, level: .debug, player: identification, "random albums", "count=\(count)") {
+            try await Array(albums(genre: nil).shuffled().prefix(count))
+        }
     }
     
     private func loadCoverData(path: String, album: Album? = nil, imageURL: URL?, cacheKey: String?, cacheValidator: ((String) -> Data?)?) async throws -> Data {
@@ -891,11 +945,16 @@ final public class MPDBrowse: BrowseProtocol {
         // Try remote URL if provided
         if let url = imageURL {
             do {
-                let (data, _) = try await URLSession.shared.data(from: url)
+                let (data, response) = try await URLSession.shared.data(from: url)
+                if let status = (response as? HTTPURLResponse)?.statusCode, !(200..<300).contains(status) {
+                    MPDLog.coverFailed(MPDLog.library, url: url, status: status)
+                }
+                MPDLog.library.debug("Cover download from \(url.host ?? "-", privacy: .public)/\(url.lastPathComponent, privacy: .public)")
                 if data.isEmpty == false {
                     return data
                 }
             } catch {
+                MPDLog.coverFailed(MPDLog.library, url: url, error: error)
                 // Fall through to MPD-based retrieval
             }
         }

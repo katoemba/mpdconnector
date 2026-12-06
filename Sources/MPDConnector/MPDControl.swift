@@ -41,154 +41,195 @@ final public class MPDControl: ControlProtocol {
         self.mpdConnector = mpdConnector
     }
     
+    /// Short description of how something is added, for the log.
+    private static func describe(_ addDetails: AddDetails) -> String {
+        "mode=\(addDetails.addMode) shuffle=\(addDetails.shuffle) start=\(addDetails.startWithSong)"
+    }
+    
     /// Start playback.
     public func play() async throws {
-        try await mpdConnector.playback.play()
+        try await MPDLog.logged(MPDLog.commands, player: identification, "play", "") {
+            try await mpdConnector.playback.play()
+        }
     }
     
     /// Start playback of a specific track.
     ///
     /// - Parameter index: index in the playqueue to play
     public func play(index: Int) async throws {
-        try await mpdConnector.playback.play(index)
+        try await MPDLog.logged(MPDLog.commands, player: identification, "play", "index=\(index)") {
+            try await mpdConnector.playback.play(index)
+        }
     }
     
     /// Pause playback.
     public func pause() async throws {
-        try await mpdConnector.playback.pause()
+        try await MPDLog.logged(MPDLog.commands, player: identification, "pause", "") {
+            try await mpdConnector.playback.pause()
+        }
     }
     
     /// Stop playback.
     public func stop() async throws {
-        try await mpdConnector.playback.seek(songpos: 0, time: 0.0)
-        try await mpdConnector.playback.stop()
+        try await MPDLog.logged(MPDLog.commands, player: identification, "stop", "") {
+            try await mpdConnector.playback.seek(songpos: 0, time: 0.0)
+            try await mpdConnector.playback.stop()
+        }
     }
     
     /// Toggle between play and pause: when paused -> start to play, when playing -> pause.
     public func togglePlayPause(from playerStatus: PlayerStatus) async throws {
-        if playerStatus.playing.playPauseMode == .playing {
-            try await mpdConnector.playback.pause()
-        }
-        else {
-            try await mpdConnector.playback.play()
+        try await MPDLog.logged(MPDLog.commands, player: identification, "togglePlayPause", "currentlyPlaying=\(playerStatus.playing.playPauseMode == .playing)") {
+            if playerStatus.playing.playPauseMode == .playing {
+                try await mpdConnector.playback.pause()
+            }
+            else {
+                try await mpdConnector.playback.play()
+            }
         }
     }
     
     /// Skip to the next track.
     public func skip() async throws {
-        try await mpdConnector.playback.next()
+        try await MPDLog.logged(MPDLog.commands, player: identification, "next", "") {
+            try await mpdConnector.playback.next()
+        }
     }
     
     /// Go back to the previous track.
     public func back() async throws {
-        try await mpdConnector.playback.previous()
+        try await MPDLog.logged(MPDLog.commands, player: identification, "previous", "") {
+            try await mpdConnector.playback.previous()
+        }
     }
     
     /// Set the random mode of the player.
     ///
     /// - Parameter randomMode: The random mode to use.
     public func setRandom(_ randomMode: RandomMode) async throws {
-        try await mpdConnector.playback.setRandom(randomMode == .on ? .on : .off)
+        try await MPDLog.logged(MPDLog.commands, player: identification, "random", "mode=\(randomMode)") {
+            try await mpdConnector.playback.setRandom(randomMode == .on ? .on : .off)
+        }
     }
     
     /// Toggle the random mode (off -> on -> off)
     public func toggleRandom(from playerStatus: PlayerStatus) async throws {
-        let newState: OnOffState = playerStatus.playing.randomMode == .on ? .off : .on
-        try await mpdConnector.playback.setRandom(newState)
+        try await MPDLog.logged(MPDLog.commands, player: identification, "toggleRandom", "") {
+            let newState: OnOffState = playerStatus.playing.randomMode == .on ? .off : .on
+            try await mpdConnector.playback.setRandom(newState)
+        }
     }
     
     /// Shuffle the current playqueue
     public func shufflePlayqueue() async throws {
-        try await mpdConnector.queue.shuffle()
+        try await MPDLog.logged(MPDLog.commands, player: identification, "shuffle", "") {
+            try await mpdConnector.queue.shuffle()
+        }
     }
     
     /// Set the repeat mode of the player.
     ///
     /// - Parameter repeatMode: The repeat mode to use.
     public func setRepeat(_ repeatMode: RepeatMode) async throws {
-        let repeatState: OnOffState
-        let singleState: OnOffOneShotState
+        try await MPDLog.logged(MPDLog.commands, player: identification, "repeat", "mode=\(repeatMode)") {
+            let repeatState: OnOffState
+            let singleState: OnOffOneShotState
         
-        switch repeatMode {
-        case .off:
-            repeatState = .off
-            singleState = .off
-        case .all, .album:
-            repeatState = .on
-            singleState = .off
-        case .single:
-            repeatState = .on
-            singleState = .on
+            switch repeatMode {
+            case .off:
+                repeatState = .off
+                singleState = .off
+            case .all, .album:
+                repeatState = .on
+                singleState = .off
+            case .single:
+                repeatState = .on
+                singleState = .on
+            }
+        
+            try await mpdConnector.playback.setRepeat(repeatState)
+            try await mpdConnector.playback.setSingle(singleState)
         }
-        
-        try await mpdConnector.playback.setRepeat(repeatState)
-        try await mpdConnector.playback.setSingle(singleState)
     }
     
     /// Toggle the repeat mode (off -> all -> single -> off)
     public func toggleRepeat(from playerStatus: PlayerStatus) async throws {
-        let repeatState: OnOffState
-        let singleState: OnOffOneShotState
+        try await MPDLog.logged(MPDLog.commands, player: identification, "toggleRepeat", "current=\(playerStatus.playing.repeatMode)") {
+            let repeatState: OnOffState
+            let singleState: OnOffOneShotState
         
-        switch playerStatus.playing.repeatMode {
-        case .off:
-            repeatState = .on
-            singleState = .off
-        case .all, .album:
-            repeatState = .on
-            singleState = .on
-        case .single:
-            repeatState = .off
-            singleState = .off
+            switch playerStatus.playing.repeatMode {
+            case .off:
+                repeatState = .on
+                singleState = .off
+            case .all, .album:
+                repeatState = .on
+                singleState = .on
+            case .single:
+                repeatState = .off
+                singleState = .off
+            }
+        
+            try await mpdConnector.playback.setRepeat(repeatState)
+            try await mpdConnector.playback.setSingle(singleState)
         }
-        
-        try await mpdConnector.playback.setRepeat(repeatState)
-        try await mpdConnector.playback.setSingle(singleState)
     }
     
     /// Set the consume mode of the player.
     public func setConsume(_ consumeMode: ConsumeMode) async throws {
-        try await mpdConnector.playback.setConsume(consumeMode == .on ? .on : .off)
+        try await MPDLog.logged(MPDLog.commands, player: identification, "consume", "mode=\(consumeMode)") {
+            try await mpdConnector.playback.setConsume(consumeMode == .on ? .on : .off)
+        }
     }
     
     /// Toggle the consume mode (off -> on -> off)
     public func toggleConsume(from playerStatus: PlayerStatus) async throws {
-        let newState: OnOffOneShotState = playerStatus.playing.consumeMode == .on ? .off : .on
-        try await mpdConnector.playback.setConsume(newState)
+        try await MPDLog.logged(MPDLog.commands, player: identification, "toggleConsume", "") {
+            let newState: OnOffOneShotState = playerStatus.playing.consumeMode == .on ? .off : .on
+            try await mpdConnector.playback.setConsume(newState)
+        }
     }
     
     /// Set the volume of the player.
     ///
     /// - Parameter volume: The volume to set. Must be a value between 0.0 and 1.0
     public func setVolume(_ volume: Float) async throws {
-        try await mpdConnector.playback.setVolume(Int32(volume * 100.0))
+        try await MPDLog.logged(MPDLog.commands, player: identification, "setvol", "volume=\(Int(volume * 100.0))") {
+            try await mpdConnector.playback.setVolume(Int32(volume * 100.0))
+        }
     }
     
     /// Adjust the volume of the player.
     ///
     /// - Parameter adjustment: Volume delta to apply.
     public func adjustVolume(_ adjustment: Float, from playerStatus: PlayerStatus) async throws {
-        let newVolume = adjustment < 0
-        ? max(playerStatus.volume + adjustment, 0.0)
-        : min(playerStatus.volume + adjustment, 1.0)
-        try await mpdConnector.playback.setVolume(Int32(newVolume * 100.0))
+        try await MPDLog.logged(MPDLog.commands, player: identification, "adjustVolume", "delta=\(Int(adjustment * 100.0)) current=\(Int(playerStatus.volume * 100.0))") {
+            let newVolume = adjustment < 0
+            ? max(playerStatus.volume + adjustment, 0.0)
+            : min(playerStatus.volume + adjustment, 1.0)
+            try await mpdConnector.playback.setVolume(Int32(newVolume * 100.0))
+        }
     }
     
     /// Seek to a position in the current song
     ///
     /// - Parameter seconds: Absolute seek position in seconds.
     public func setSeek(seconds: UInt32, from playerStatus: PlayerStatus) async throws {
-        guard seconds < playerStatus.currentSong.length else { return }
-        try await mpdConnector.playback.seekcur(time: Float(seconds))
+        try await MPDLog.logged(MPDLog.commands, player: identification, "seekcur", "seconds=\(seconds)") {
+            guard seconds < playerStatus.currentSong.length else { return }
+            try await mpdConnector.playback.seekcur(time: Float(seconds))
+        }
     }
     
     /// Seek to a relative position in the current song
     ///
     /// - Parameter percentage: Value between 0.0 and 1.0
     public func setSeek(percentage: Float, from playerStatus: PlayerStatus) async throws {
-        let seconds = UInt32(percentage * Float(playerStatus.currentSong.length))
-        guard seconds < playerStatus.currentSong.length else { return }
-        try await mpdConnector.playback.seekcur(time: Float(seconds))
+        try await MPDLog.logged(MPDLog.commands, player: identification, "seekcur", "percentage=\(Int(percentage * 100.0))") {
+            let seconds = UInt32(percentage * Float(playerStatus.currentSong.length))
+            guard seconds < playerStatus.currentSong.length else { return }
+            try await mpdConnector.playback.seekcur(time: Float(seconds))
+        }
     }
     
     /// Add a batch of songs to the play queue
@@ -197,31 +238,33 @@ final public class MPDControl: ControlProtocol {
     ///   - songs: array of songs to add
     ///   - addDetails: how to add the song to the playqueue
     public func add(_ songs: [Song], addDetails: AddDetails) async throws {
-        var pos = 0
-        var executors: [any CommandExecutor] = []
+        try await MPDLog.logged(MPDLog.commands, player: identification, "add songs", "count=\(songs.count) first=\(songs.first?.id ?? "-") \(MPDControl.describe(addDetails))") {
+            var pos = 0
+            var executors: [any CommandExecutor] = []
         
-        switch addDetails.addMode {
-        case .replace:
-            executors.append(mpdConnector.queue.clearExecutor())
-        case .addNext, .addNextAndPlay:
-            pos = addDetails.playerStatus.playqueue.songIndex + 1
-        case .addAtEnd:
-            pos = addDetails.playerStatus.playqueue.length
+            switch addDetails.addMode {
+            case .replace:
+                executors.append(mpdConnector.queue.clearExecutor())
+            case .addNext, .addNextAndPlay:
+                pos = addDetails.playerStatus.playqueue.songIndex + 1
+            case .addAtEnd:
+                pos = addDetails.playerStatus.playqueue.length
+            }
+        
+            let songsToAdd = addDetails.shuffle ? songs.shuffled() : songs
+            for song in songsToAdd {
+                executors.append(mpdConnector.queue.addidExecutor(song.id, position: pos))
+                pos += 1
+            }
+        
+            if addDetails.addMode == .replace {
+                executors.append(mpdConnector.playback.playExecutor(Int(addDetails.startWithSong)))
+            } else if addDetails.addMode == .addNextAndPlay {
+                executors.append(mpdConnector.playback.playExecutor(Int(addDetails.playerStatus.playqueue.songIndex + 1)))
+            }
+        
+            try await mpdConnector.batchCommand(executors)
         }
-        
-        let songsToAdd = addDetails.shuffle ? songs.shuffled() : songs
-        for song in songsToAdd {
-            executors.append(mpdConnector.queue.addidExecutor(song.id, position: pos))
-            pos += 1
-        }
-        
-        if addDetails.addMode == .replace {
-            executors.append(mpdConnector.playback.playExecutor(Int(addDetails.startWithSong)))
-        } else if addDetails.addMode == .addNextAndPlay {
-            executors.append(mpdConnector.playback.playExecutor(Int(addDetails.playerStatus.playqueue.songIndex + 1)))
-        }
-        
-        try await mpdConnector.batchCommand(executors)
     }
     
     /// Add a song to the play queue
@@ -241,7 +284,9 @@ final public class MPDControl: ControlProtocol {
     ///   - playlist: the playlist to add the song to
     /// - Returns: an observable tuple consisting of song and playlist.
     public func addToPlaylist(_ song: Song, playlist: Playlist) async throws {
-        try await self.mpdConnector.playlist.playlistadd(name: playlist.id, uri: song.id)
+        try await MPDLog.logged(MPDLog.commands, player: identification, "playlistadd", "playlist=\(playlist.name) uri=\(song.id)") {
+            try await self.mpdConnector.playlist.playlistadd(name: playlist.id, uri: song.id)
+        }
     }
     
     /// Add an album to the play queue
@@ -251,10 +296,12 @@ final public class MPDControl: ControlProtocol {
     ///   - addDetails: how to add the song to the playqueue
     /// - Returns: an observable tuple consisting of album and addResponse.
     public func add(_ album: Album, addDetails: AddDetails) async throws {
-        // First we need to get all the songs on an album, then add them one by one
-        let browse = MPDBrowse.init(attributes: attributes, mpdConnector: mpdConnector)
-        let songs = try await browse.songsOnAlbum(album)
-        try await add(songs, addDetails: addDetails)
+        try await MPDLog.logged(MPDLog.commands, player: identification, "add album", "title=\(album.title) \(MPDControl.describe(addDetails))") {
+            // First we need to get all the songs on an album, then add them one by one
+            let browse = MPDBrowse.init(attributes: attributes, identification: identification, mpdConnector: mpdConnector)
+            let songs = try await browse.songsOnAlbum(album)
+            try await add(songs, addDetails: addDetails)
+        }
     }
     
     /// Add an album to a playlist
@@ -264,14 +311,16 @@ final public class MPDControl: ControlProtocol {
     ///   - playlist: the playlist to add the song to
     /// - Returns: an observable tuple consisting of album and playlist.
     public func addToPlaylist(_ album: Album, playlist: Playlist) async throws {
-        // First we need to get all the songs on an album, then add them one by one
-        let browse = MPDBrowse.init(attributes: attributes, mpdConnector: mpdConnector)
-        let songs = try await browse.songsOnAlbum(album)
-        var executors = [any CommandExecutor]()
-        for song in songs {
-            executors.append(mpdConnector.playlist.playlistaddExecutor(name: playlist.id, uri: song.id))
+        try await MPDLog.logged(MPDLog.commands, player: identification, "playlistadd album", "playlist=\(playlist.name) album=\(album.title)") {
+            // First we need to get all the songs on an album, then add them one by one
+            let browse = MPDBrowse.init(attributes: attributes, identification: identification, mpdConnector: mpdConnector)
+            let songs = try await browse.songsOnAlbum(album)
+            var executors = [any CommandExecutor]()
+            for song in songs {
+                executors.append(mpdConnector.playlist.playlistaddExecutor(name: playlist.id, uri: song.id))
+            }
+            try await mpdConnector.batchCommand(executors)
         }
-        try await mpdConnector.batchCommand(executors)
     }
     
     /// Add an artist to the play queue
@@ -281,10 +330,12 @@ final public class MPDControl: ControlProtocol {
     ///   - addDetails: how to add the song to the playqueue
     /// - Returns: an observable tuple consisting of artist and addResponse.
     public func add(_ artist: Artist, addDetails: AddDetails) async throws {
-        // First we need to get all the songs on an album, then add them one by one
-        let browse = MPDBrowse.init(attributes: attributes, mpdConnector: mpdConnector)
-        let songs = try await browse.songsByArtist(artist)
-        try await add(songs, addDetails: addDetails)
+        try await MPDLog.logged(MPDLog.commands, player: identification, "add artist", "name=\(artist.name) \(MPDControl.describe(addDetails))") {
+            // First we need to get all the songs on an album, then add them one by one
+            let browse = MPDBrowse.init(attributes: attributes, identification: identification, mpdConnector: mpdConnector)
+            let songs = try await browse.songsByArtist(artist)
+            try await add(songs, addDetails: addDetails)
+        }
     }
     
     /// Add a playlist to the play queue
@@ -294,21 +345,23 @@ final public class MPDControl: ControlProtocol {
     ///   - addDetails: how to add the playlist to the playqueue
     /// - Returns: an observable tuple consisting of playlist and addResponse.
     public func add(_ playlist: Playlist, addDetails: AddDetails) async throws {
-        if let songs = playlist.songs {
-            try await add(songs, addDetails: addDetails)
-            return
-        }
+        try await MPDLog.logged(MPDLog.commands, player: identification, "load playlist", "name=\(playlist.name) \(MPDControl.describe(addDetails))") {
+            if let songs = playlist.songs {
+                try await add(songs, addDetails: addDetails)
+                return
+            }
         
-        let mpdConnector = self.mpdConnector
-        var executors = [any CommandExecutor]()
-        executors.append(mpdConnector.queue.clearExecutor())
-        executors.append(mpdConnector.playlist.loadExecutor(playlist: playlist.id))
-        if addDetails.shuffle {
-            executors.append(mpdConnector.queue.shuffleExecutor())
-        }
-        executors.append(mpdConnector.playback.playExecutor(Int(addDetails.startWithSong)))
+            let mpdConnector = self.mpdConnector
+            var executors = [any CommandExecutor]()
+            executors.append(mpdConnector.queue.clearExecutor())
+            executors.append(mpdConnector.playlist.loadExecutor(playlist: playlist.id))
+            if addDetails.shuffle {
+                executors.append(mpdConnector.queue.shuffleExecutor())
+            }
+            executors.append(mpdConnector.playback.playExecutor(Int(addDetails.startWithSong)))
         
-        try await mpdConnector.batchCommand(executors)
+            try await mpdConnector.batchCommand(executors)
+        }
     }
     
     /// Add a genre to the play queue
@@ -317,14 +370,16 @@ final public class MPDControl: ControlProtocol {
     ///   - genre: the genre to add
     ///   - addDetails: how to add the folder to the playqueue
     public func add(_ genre: Genre, addDetails: AddDetails) async throws {
-        var executors = [any CommandExecutor]()
-        executors.append(mpdConnector.queue.clearExecutor())
-        executors.append(mpdConnector.database.findaddExecutor(filter: .tagEquals(tag: .genre, value: genre.id)))
-        if addDetails.shuffle {
-            executors.append(mpdConnector.queue.shuffleExecutor())
+        try await MPDLog.logged(MPDLog.commands, player: identification, "add genre", "name=\(genre.name) \(MPDControl.describe(addDetails))") {
+            var executors = [any CommandExecutor]()
+            executors.append(mpdConnector.queue.clearExecutor())
+            executors.append(mpdConnector.database.findaddExecutor(filter: .tagEquals(tag: .genre, value: genre.id)))
+            if addDetails.shuffle {
+                executors.append(mpdConnector.queue.shuffleExecutor())
+            }
+            executors.append(mpdConnector.playback.playExecutor(0))
+            try await mpdConnector.batchCommand(executors)
         }
-        executors.append(mpdConnector.playback.playExecutor(0))
-        try await mpdConnector.batchCommand(executors)
     }
     
     /// Add a folder to the play queue
@@ -334,18 +389,20 @@ final public class MPDControl: ControlProtocol {
     ///   - addDetails: how to add the folder to the playqueue
     /// - Returns: an observable tuple consisting of folder and addResponse.
     public func add(_ folder: Folder, addDetails: AddDetails) async throws {
-        // First we need to get all the songs on an album, then add them one by one
-        let browse = MPDBrowse.init(attributes: attributes, mpdConnector: mpdConnector)
-        let folderContents = try await browse.fetchFolderContents(parentFolder: folder)
+        try await MPDLog.logged(MPDLog.commands, player: identification, "add folder", "name=\(folder.name) \(MPDControl.describe(addDetails))") {
+            // First we need to get all the songs on an album, then add them one by one
+            let browse = MPDBrowse.init(attributes: attributes, identification: identification, mpdConnector: mpdConnector)
+            let folderContents = try await browse.fetchFolderContents(parentFolder: folder)
         
-        let songs = folderContents.compactMap {
-            if case let .song(song) = $0 {
-                return song
+            let songs = folderContents.compactMap {
+                if case let .song(song) = $0 {
+                    return song
+                }
+                return nil
             }
-            return nil
-        }
         
-        try await add(songs, addDetails: addDetails)
+            try await add(songs, addDetails: addDetails)
+        }
     }
     
     /// Add a folder recursively to the play queue
@@ -355,52 +412,54 @@ final public class MPDControl: ControlProtocol {
     ///   - addDetails: how to add the folder to the playqueue
     /// - Returns: an observable tuple consisting of folder and addResponse.
     public func addRecursive(_ folder: Folder, addDetails: AddDetails) async throws {
-        var pos = 0
+        try await MPDLog.logged(MPDLog.commands, player: identification, "add folder recursive", "name=\(folder.name) \(MPDControl.describe(addDetails))") {
+            var pos = 0
         
-        var executors = [any CommandExecutor]()
-        switch addDetails.addMode {
-        case .replace:
-            executors.append(mpdConnector.queue.clearExecutor())
-        case .addNext, .addNextAndPlay:
-            pos = addDetails.playerStatus.playqueue.songIndex + 1
-        case .addAtEnd:
-            pos = addDetails.playerStatus.playqueue.length
-        }
-        
-        if mpdConnector.version >= MPDConnection.Version("0.23.3") {
-            executors.append(mpdConnector.queue.addExecutor(folder.path, position: pos))
-        }
-        else {
-            executors.append(mpdConnector.queue.addExecutor(folder.path))
-        }
-        
-        if addDetails.addMode == .replace {
-            if addDetails.shuffle == true {
-                executors.append(mpdConnector.queue.shuffleExecutor())
+            var executors = [any CommandExecutor]()
+            switch addDetails.addMode {
+            case .replace:
+                executors.append(mpdConnector.queue.clearExecutor())
+            case .addNext, .addNextAndPlay:
+                pos = addDetails.playerStatus.playqueue.songIndex + 1
+            case .addAtEnd:
+                pos = addDetails.playerStatus.playqueue.length
             }
-            executors.append(mpdConnector.playback.playExecutor(Int(addDetails.startWithSong)))
-        }
         
-        if mpdConnector.version < MPDConnection.Version("0.23.3") {
-            if addDetails.addMode == .addNext || addDetails.addMode == .addNextAndPlay {
-                _ = try? await mpdConnector.batchCommand(executors)
+            if mpdConnector.version >= MPDConnection.Version("0.23.3") {
+                executors.append(mpdConnector.queue.addExecutor(folder.path, position: pos))
+            }
+            else {
+                executors.append(mpdConnector.queue.addExecutor(folder.path))
+            }
+        
+            if addDetails.addMode == .replace {
+                if addDetails.shuffle == true {
+                    executors.append(mpdConnector.queue.shuffleExecutor())
+                }
+                executors.append(mpdConnector.playback.playExecutor(Int(addDetails.startWithSong)))
+            }
+        
+            if mpdConnector.version < MPDConnection.Version("0.23.3") {
+                if addDetails.addMode == .addNext || addDetails.addMode == .addNextAndPlay {
+                    _ = try? await mpdConnector.batchCommand(executors)
 
-                if let status = try? await mpdConnector.status.getStatus() {
-                    executors.removeAll()
-                    if let end = status.playlistlength {
-                        if addDetails.playerStatus.playqueue.length >= 0, end >= 0, addDetails.playerStatus.playqueue.length <= end {
-                            executors.append(mpdConnector.queue.moveExecutor(range: UInt(addDetails.playerStatus.playqueue.length)...UInt(end), topos: .absolute(UInt(pos))))
+                    if let status = try? await mpdConnector.status.getStatus() {
+                        executors.removeAll()
+                        if let end = status.playlistlength {
+                            if addDetails.playerStatus.playqueue.length >= 0, end >= 0, addDetails.playerStatus.playqueue.length <= end {
+                                executors.append(mpdConnector.queue.moveExecutor(range: UInt(addDetails.playerStatus.playqueue.length)...UInt(end), topos: .absolute(UInt(pos))))
+                            }
                         }
                     }
                 }
             }
-        }
         
-        if addDetails.addMode == .addNextAndPlay {
-            executors.append(mpdConnector.playback.playExecutor(pos))
-        }
+            if addDetails.addMode == .addNextAndPlay {
+                executors.append(mpdConnector.playback.playExecutor(pos))
+            }
 
-        try await mpdConnector.batchCommand(executors)
+            try await mpdConnector.batchCommand(executors)
+        }
     }
     
     
@@ -410,16 +469,20 @@ final public class MPDControl: ControlProtocol {
     ///   - from: the position of the song to change
     ///   - to: the position to move the song to
     public func moveSong(from: Int, to: Int) async throws {
-        guard from >= 0, to >= 0 else { return }
-        try await mpdConnector.queue.move(frompos: from, topos: .absolute(UInt(to)))
+        try await MPDLog.logged(MPDLog.commands, player: identification, "move", "from=\(from) to=\(to)") {
+            guard from >= 0, to >= 0 else { return }
+            try await mpdConnector.queue.move(frompos: from, topos: .absolute(UInt(to)))
+        }
     }
     
     /// Remove song from the playqueue
     ///
     /// - Parameter at: the position of the song to remove
     public func deleteSong(_ at: Int) async throws {
-        guard at >= 0 else { return }
-        try await mpdConnector.queue.delete(at)
+        try await MPDLog.logged(MPDLog.commands, player: identification, "delete", "pos=\(at)") {
+            guard at >= 0 else { return }
+            try await mpdConnector.queue.delete(at)
+        }
     }
     
     /// Move a song in a playlist to a different position
@@ -429,8 +492,10 @@ final public class MPDControl: ControlProtocol {
     ///   - from: the position of the song to change
     ///   - to: the position to move the song to
     public func moveSong(playlist: Playlist, from: Int, to: Int) async throws {
-        guard from >= 0, to >= 0 else { return }
-        try await mpdConnector.playlist.playlistmove(name: playlist.id, from: UInt(from), to: UInt(to))
+        try await MPDLog.logged(MPDLog.commands, player: identification, "playlistmove", "playlist=\(playlist.name) from=\(from) to=\(to)") {
+            guard from >= 0, to >= 0 else { return }
+            try await mpdConnector.playlist.playlistmove(name: playlist.id, from: UInt(from), to: UInt(to))
+        }
     }
     
     /// Remove song from a playlist
@@ -439,15 +504,19 @@ final public class MPDControl: ControlProtocol {
     ///   - playlist: the playlist from which to remove the song
     ///   - at: the position of the song to remove
     public func deleteSong(playlist: Playlist, at: Int) async throws {
-        guard at >= 0 else { return }
-        try await mpdConnector.playlist.playlistdelete(name: playlist.id, songpos: UInt(at))
+        try await MPDLog.logged(MPDLog.commands, player: identification, "playlistdelete", "playlist=\(playlist.name) pos=\(at)") {
+            guard at >= 0 else { return }
+            try await mpdConnector.playlist.playlistdelete(name: playlist.id, songpos: UInt(at))
+        }
     }
     
     /// Save the current playqueue as a playlist
     ///
     /// - Parameter name: name for the playlist
     public func savePlaylist(_ name: String) async throws {
-        try await mpdConnector.playlist.save(name: name)
+        try await MPDLog.logged(MPDLog.commands, player: identification, "save playlist", "name=\(name)") {
+            try await mpdConnector.playlist.save(name: name)
+        }
     }
     
     /// Clear the active playqueue
@@ -457,13 +526,15 @@ final public class MPDControl: ControlProtocol {
     ///   - to: optional end index
     ///   - playerStatus: required when deleting a range
     public func clearPlayqueue(from: Int?, to: Int?, playerStatus: PlayerStatus?) async throws {
-        if from == nil && to == nil {
-            try await mpdConnector.queue.clear()
-        } else if let playerStatus {
-            let rawStart = from ?? 0
-            let rawEnd   = to ?? playerStatus.playqueue.length
-            guard rawStart >= 0, rawEnd >= 0, rawStart <= rawEnd else { return }
-            try await mpdConnector.queue.delete(range: UInt(rawStart)...UInt(rawEnd))
+        try await MPDLog.logged(MPDLog.commands, player: identification, "clear playqueue", "from=\(from.map(String.init) ?? "-") to=\(to.map(String.init) ?? "-")") {
+            if from == nil && to == nil {
+                try await mpdConnector.queue.clear()
+            } else if let playerStatus {
+                let rawStart = from ?? 0
+                let rawEnd   = to ?? playerStatus.playqueue.length
+                guard rawStart >= 0, rawEnd >= 0, rawStart <= rawEnd else { return }
+                try await mpdConnector.queue.delete(range: UInt(rawStart)...UInt(rawEnd))
+            }
         }
     }
     
@@ -471,18 +542,20 @@ final public class MPDControl: ControlProtocol {
     ///
     /// - Parameter station: the station that has to be played
     public func playStation(_ station: Station) async throws {
-        var executors = [any CommandExecutor]()
-        executors.append(mpdConnector.playback.stopExecutor())
-        executors.append(mpdConnector.queue.clearExecutor())
+        try await MPDLog.logged(MPDLog.commands, player: identification, "play station", "title=\(station.title)") {
+            var executors = [any CommandExecutor]()
+            executors.append(mpdConnector.playback.stopExecutor())
+            executors.append(mpdConnector.queue.clearExecutor())
         
-        if station.url.hasSuffix(".m3u") || station.url.hasSuffix(".pls") || station.url.contains(".pls?") || station.url.contains(".m3u?") {
-            executors.append(mpdConnector.playlist.loadExecutor(playlist: station.url))
-        } else {
-            executors.append(mpdConnector.queue.addExecutor(station.url))
+            if station.url.hasSuffix(".m3u") || station.url.hasSuffix(".pls") || station.url.contains(".pls?") || station.url.contains(".m3u?") {
+                executors.append(mpdConnector.playlist.loadExecutor(playlist: station.url))
+            } else {
+                executors.append(mpdConnector.queue.addExecutor(station.url))
+            }
+        
+            executors.append(mpdConnector.playback.playExecutor())
+            try await mpdConnector.batchCommand(executors)
         }
-        
-        executors.append(mpdConnector.playback.playExecutor())
-        try await mpdConnector.batchCommand(executors)
     }
     
     /// Enable or disable an output
@@ -491,11 +564,13 @@ final public class MPDControl: ControlProtocol {
     ///   - output: the output to set
     ///   - enabled: true to enable the output, false to disable it
     public func setOutput(_ output: Output, enabled: Bool) async throws {
-        guard let output_id = Int(output.id) else { return }
-        if enabled {
-            try await mpdConnector.output.enableoutput(output_id)
-        } else {
-            try await mpdConnector.output.disableoutput(output_id)
+        try await MPDLog.logged(MPDLog.commands, player: identification, "output", "name=\(output.name) enabled=\(enabled)") {
+            guard let output_id = Int(output.id) else { return }
+            if enabled {
+                try await mpdConnector.output.enableoutput(output_id)
+            } else {
+                try await mpdConnector.output.disableoutput(output_id)
+            }
         }
     }
     
@@ -503,8 +578,10 @@ final public class MPDControl: ControlProtocol {
     ///
     /// - Parameter output: the output to toggle
     public func toggleOutput(_ output: Output) async throws {
-        guard let output_id = Int(output.id) else { return }
-        try await mpdConnector.output.toggleoutput(output_id)
+        try await MPDLog.logged(MPDLog.commands, player: identification, "toggleoutput", "name=\(output.name)") {
+            guard let output_id = Int(output.id) else { return }
+            try await mpdConnector.output.toggleoutput(output_id)
+        }
     }
     
     public func playFavourite(_ favourite: FoundItem) async throws {

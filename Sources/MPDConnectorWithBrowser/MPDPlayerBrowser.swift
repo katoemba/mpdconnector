@@ -103,6 +103,7 @@ public class MPDPlayerBrowser: @preconcurrency PlayerBrowserProtocol {
         }
         
         isListening = true
+        MPDLog.browser.notice("Start listening for players, \(predefinedPlayers.filter { $0.type == MPDPlayer.controllerType }.count) known players")
         
         let predefinedPlayerIDs = Set(predefinedPlayers.compactMap { definition -> String? in
             guard definition.type == controllerType,
@@ -130,6 +131,7 @@ public class MPDPlayerBrowser: @preconcurrency PlayerBrowserProtocol {
             for await event in mpdBrowser.discover(type: "_mpd._tcp.") {
                 switch event {
                 case .found(let service):
+                    MPDLog.browser.debug("Service found: mpd '\(service.name, privacy: .public)', host \(service.service.hostName ?? "-", privacy: .public), port \(service.service.port), ip \(service.ipv4Address ?? "-", privacy: .public)")
                     handleFound(taskKey: "mpd:\(service.name)") { [self] in
                         let connectionData = MPDConnectionData(name: service.name,
                                                                host: service.service.hostName ?? "",
@@ -150,6 +152,7 @@ public class MPDPlayerBrowser: @preconcurrency PlayerBrowserProtocol {
             for await event in httpBrowser.discover(type: "_http._tcp.") {
                 switch event {
                 case .found(let service):
+                    MPDLog.browser.debug("Service found: http '\(service.name, privacy: .public)', host \(service.service.hostName ?? "-", privacy: .public), port \(service.service.port), ip \(service.ipv4Address ?? "-", privacy: .public)")
                     handleFound(taskKey: "http:\(service.name)") { [self] in
                         let connectionData: MPDConnectionData?
                         if let moode = await fetchMoodeConnectionData(from: service) {
@@ -173,6 +176,7 @@ public class MPDPlayerBrowser: @preconcurrency PlayerBrowserProtocol {
             for await event in volumioBrowser.discover(type: "_Volumio._tcp.") {
                 switch event {
                 case .found(let service):
+                    MPDLog.browser.debug("Service found: volumio '\(service.name, privacy: .public)', host \(service.service.hostName ?? "-", privacy: .public), port \(service.service.port), ip \(service.ipv4Address ?? "-", privacy: .public)")
                     handleFound(taskKey: "volumio:\(service.name)") { [self] in
                         let connectionData = MPDConnectionData(name: service.name,
                                                                host: service.service.hostName ?? "",
@@ -201,12 +205,13 @@ public class MPDPlayerBrowser: @preconcurrency PlayerBrowserProtocol {
             do {
                 guard let (player, ipAddress) = try await createPlayer(), !Task.isCancelled, let self else { return }
                 self.discoveredPlayerIDs[taskKey] = player.uniqueID
+                MPDLog.browser.notice("Player found: '\(player.attributes.name, privacy: .public)' \(player.uniqueID, privacy: .public), type \(String(describing: player.type), privacy: .public), ip \(ipAddress ?? "-", privacy: .public)")
                 self.pushPlayerEvent(.added(player))
                 await self.connect(player, ipAddress: ipAddress)
                 guard !Task.isCancelled else { return }
                 self.pushPlayerEvent(.added(player))
             } catch {
-                print("Failed to create player: \(error)")
+                MPDLog.browser.error("Failed to create player for \(taskKey, privacy: .public): \(MPDLog.describe(error), privacy: .public)")
             }
         }
     }
@@ -216,6 +221,7 @@ public class MPDPlayerBrowser: @preconcurrency PlayerBrowserProtocol {
     func serviceRemoved(taskKey: String) {
         cancelDiscovery(taskKey: taskKey)
         if let uniqueID = discoveredPlayerIDs.removeValue(forKey: taskKey) {
+            MPDLog.browser.notice("Player removed: \(uniqueID, privacy: .public)")
             pushPlayerEvent(.removed(uniqueID))
         }
     }
@@ -229,15 +235,22 @@ public class MPDPlayerBrowser: @preconcurrency PlayerBrowserProtocol {
     /// cleared again as soon as the hostname works.
     private func connect(_ player: MPDPlayer, ipAddress: String?) async {
         if await player.ping() == false, let ip = ipAddress, !ip.isEmpty, ip != player.attributes.host {
+            MPDLog.browser.notice("Player \(player.uniqueID, privacy: .public) is not reachable by hostname, trying ip address \(ip, privacy: .public)")
             let key = MPDDefaultKey.discoveredIpAddress.stringValue(host: player.attributes.host, port: player.attributes.port)
             userDefaults.set(ip, forKey: key)
             player.applyConnectionSettingsChange()
             if await player.ping() == false {
+                MPDLog.browser.error("Player \(player.uniqueID, privacy: .public) is not reachable by ip address either")
                 userDefaults.removeObject(forKey: key)
                 player.applyConnectionSettingsChange()
             }
         }
-        try? await player.finishDiscovery()
+        do {
+            try await player.finishDiscovery()
+        }
+        catch {
+            MPDLog.browser.error("Finishing discovery of \(player.uniqueID, privacy: .public) failed: \(MPDLog.describe(error), privacy: .public)")
+        }
     }
 
     /// Create a player from a discovered service
@@ -335,6 +348,7 @@ public class MPDPlayerBrowser: @preconcurrency PlayerBrowserProtocol {
                 )
                 MPDPlayer.storePassword(password, host: host, port: port, userDefaults: userDefaults)
                 let player = MPDPlayer(attributes, userDefaults: userDefaults)
+                MPDLog.browser.notice("Migrated legacy manual player '\(name, privacy: .public)' \(player.uniqueID, privacy: .public), type \(String(describing: mpdType), privacy: .public)")
                 self.pushPlayerEvent(.added(player))
                 Task {
                     try? await player.finishDiscovery()
@@ -352,7 +366,13 @@ public class MPDPlayerBrowser: @preconcurrency PlayerBrowserProtocol {
     func announce(_ definition: PlayerDefinition) async {
         guard let player = try? await MPDPlayer.decodePlayer(definition.typeSpecificData, userDefaults: userDefaults) else { return }
         let isReachable = await player.ping()
-        try? await player.finishDiscovery()
+        do {
+            try await player.finishDiscovery()
+        }
+        catch {
+            MPDLog.browser.error("Known player \(player.uniqueID, privacy: .public) did not finish discovery: \(MPDLog.describe(error), privacy: .public)")
+        }
+        MPDLog.browser.notice("Known player '\(player.attributes.name, privacy: .public)' \(player.uniqueID, privacy: .public) is \(isReachable ? "reachable" : "not reachable", privacy: .public), manual \(definition.isManual || player.attributes.manual)")
         // Cancelled when the player was deleted in the meantime: announcing it would bring it back.
         guard !Task.isCancelled else { return }
         if isReachable || definition.isManual || player.attributes.manual {
@@ -365,6 +385,7 @@ public class MPDPlayerBrowser: @preconcurrency PlayerBrowserProtocol {
         guard isListening == true else {
             return
         }
+        MPDLog.browser.notice("Stop listening for players")
         
         discoveryTasks.values.forEach { $0.cancel() }
         discoveryTasks.removeAll()
@@ -386,6 +407,7 @@ public class MPDPlayerBrowser: @preconcurrency PlayerBrowserProtocol {
     
     public func removePlayer(_ player: any PlayerProtocol) {
         guard player.controllerType == MPDPlayer.controllerType else { return }
+        MPDLog.browser.notice("Remove player \(player.uniqueID, privacy: .public)")
         
         var persistedPlayers = userDefaults.dictionary(forKey: "mpd.browser.manualplayers") ?? [String: [String: Any]]()
         
@@ -420,6 +442,7 @@ public class MPDPlayerBrowser: @preconcurrency PlayerBrowserProtocol {
 
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
+            MPDLog.browser.notice("moOde check for '\(service.name, privacy: .public)': GET /browserconfig.xml, HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0, privacy: .public)")
             guard let httpResponse = response as? HTTPURLResponse,
                   (200...299).contains(httpResponse.statusCode) else {
                 return nil
@@ -430,8 +453,10 @@ public class MPDPlayerBrowser: @preconcurrency PlayerBrowserProtocol {
                 return nil
             }
 
+            MPDLog.browser.info("Service '\(service.name, privacy: .public)' recognized as moOde")
             return MPDConnectionData(name: host, host: host, ip: service.ipv4Address, port: 6600, type: .moodeaudio)
         } catch {
+            MPDLog.browser.notice("moOde check for '\(service.name, privacy: .public)' failed: \(error.localizedDescription, privacy: .public)")
             return nil
         }
     }
@@ -458,16 +483,19 @@ public class MPDPlayerBrowser: @preconcurrency PlayerBrowserProtocol {
 
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
+            MPDLog.browser.notice("Volumio check for '\(service.name, privacy: .public)': GET /api/v1/getstate, HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0, privacy: .public)")
             guard let httpResponse = response as? HTTPURLResponse,
                   (200...299).contains(httpResponse.statusCode) else {
                 return nil
             }
 
             if let json = try JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] ,json["album"] != nil, json["artist"] != nil {
+                MPDLog.browser.info("Service '\(service.name, privacy: .public)' recognized as Volumio")
                 return MPDConnectionData(name: host, host: host, ip: service.ipv4Address, port: 6600, type: .volumio)
             }
             return nil
         } catch {
+            MPDLog.browser.notice("Volumio check for '\(service.name, privacy: .public)' failed: \(error.localizedDescription, privacy: .public)")
             return nil
         }
     }
@@ -480,6 +508,7 @@ public class MPDPlayerBrowser: @preconcurrency PlayerBrowserProtocol {
     /// same player again starts afresh instead of silently reusing them.
     public func playerRemoved(_ playerDefinition: ConnectorProtocol.PlayerDefinition) {
         guard playerDefinition.type == controllerType else { return }
+        MPDLog.browser.notice("Player deleted: \(playerDefinition.id, privacy: .public), manual \(playerDefinition.isManual)")
         // An announcement still in progress would bring the player back.
         announceTasks.removeValue(forKey: playerDefinition.id)?.task.cancel()
 
@@ -502,9 +531,15 @@ public class MPDPlayerBrowser: @preconcurrency PlayerBrowserProtocol {
             guard let self else { return }
             // Push immediately — user already verified connectivity via the connection test.
             // Calling ping() again here hangs on hotspot/direct-AP networks after the first connection closes.
+            MPDLog.browser.notice("Manual player added: '\(player.attributes.name, privacy: .public)' \(player.uniqueID, privacy: .public), type \(String(describing: player.type), privacy: .public)")
             self.pushPlayerEvent(.updated(player))
             Task {
-                try? await player.finishDiscovery()
+                do {
+                    try await player.finishDiscovery()
+                }
+                catch {
+                    MPDLog.browser.error("Finishing discovery of manual player \(player.uniqueID, privacy: .public) failed: \(MPDLog.describe(error), privacy: .public)")
+                }
             }
         }
     }
@@ -644,6 +679,7 @@ private struct ManualAddMPDPlayerView: View {
         let testID = "test-\(UUID().uuidString)"
         let player = buildPlayer(instanceID: testID, port: port)
         let ok = await player.ping()
+        MPDLog.browser.notice("Manual player connection test to \(host, privacy: .public):\(port), type \(String(describing: type), privacy: .public), password set \(!password.isEmpty): \(ok ? "succeeded" : "failed", privacy: .public)")
         MPDPlayer.forgetSettings(uniqueID: player.uniqueID, userDefaults: userDefaults)
         if ok {
             testResult = String(localized: "Connection successful", bundle: .module)

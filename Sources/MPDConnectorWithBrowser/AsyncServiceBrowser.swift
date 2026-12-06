@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MPDConnector
 
 struct DiscoveredService {
     enum ChangeType {
@@ -45,11 +46,13 @@ class AsyncServiceBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelega
             self.serviceType = type
             self.serviceDomain = domain
             self.browser.delegate = self
+            MPDLog.browser.notice("Bonjour: start browsing for \(type, privacy: .public) in domain '\(domain, privacy: .public)'")
             self.browser.searchForServices(ofType: type, inDomain: domain)
         }
     }
     
     func stopListening() {
+        MPDLog.browser.notice("Bonjour: stop browsing for \(self.serviceType, privacy: .public)")
         isStopped = true
         browser.stop()
         for service in resolvingServices {
@@ -61,12 +64,13 @@ class AsyncServiceBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelega
     }
     
     deinit {
-        print("deinit AsyncServiceBrowser")
+        MPDLog.browser.debug("deinit AsyncServiceBrowser")
     }
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
         restartAttempts = 0
         if !discoveredServices.contains(service) {
+            MPDLog.browser.notice("Bonjour: found service '\(service.name, privacy: .public)' (\(service.type, privacy: .public))")
             discoveredServices.insert(service)
             service.delegate = self
             resolve(service)
@@ -74,6 +78,7 @@ class AsyncServiceBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelega
     }
 
     private func resolve(_ service: NetService) {
+        MPDLog.browser.debug("Bonjour: resolving '\(service.name, privacy: .public)'")
         resolvingServices.append(service)
         service.resolve(withTimeout: resolveTimeout)
     }
@@ -85,6 +90,7 @@ class AsyncServiceBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelega
         let attempt = (resolveAttempts[service] ?? 0) + 1
         resolveAttempts[service] = attempt
         let delay = min(Double(attempt) * 5.0, maxRetryDelay)
+        MPDLog.browser.notice("Bonjour: could not resolve '\(service.name, privacy: .public)', retry \(attempt) in \(Int(delay))s")
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, !self.isStopped, self.discoveredServices.contains(service),
                   !self.resolvingServices.contains(service) else { return }
@@ -94,6 +100,7 @@ class AsyncServiceBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelega
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
         if discoveredServices.contains(service) {
+            MPDLog.browser.notice("Bonjour: service '\(service.name, privacy: .public)' removed")
             discoveredServices.remove(service)
             resolveAttempts.removeValue(forKey: service)
             if let index = resolvingServices.firstIndex(of: service) {
@@ -125,6 +132,7 @@ class AsyncServiceBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelega
                 return String(cString: hostname)
             }
             
+            MPDLog.browser.info("Bonjour: resolved '\(service.name, privacy: .public)' to host \(service.hostName ?? "-", privacy: .public) port \(service.port) addresses \((ipAddresses ?? []).joined(separator: ","), privacy: .public)")
             let result = DiscoveredService(
                 name: service.name,
                 type: service.type,
@@ -138,6 +146,7 @@ class AsyncServiceBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelega
     
     func netService(_ service: NetService, didNotResolve errorDict: [String: NSNumber]) {
         if let index = resolvingServices.firstIndex(of: service) {
+            MPDLog.browser.error("Bonjour: resolving '\(service.name, privacy: .public)' failed: \(errorDict.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ","), privacy: .public)")
             resolvingServices.remove(at: index)
             retryResolve(service)
         }
@@ -148,6 +157,7 @@ class AsyncServiceBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelega
     }
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String : NSNumber]) {
+        MPDLog.browser.error("Bonjour: browsing for \(self.serviceType, privacy: .public) failed: \(errorDict.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ","), privacy: .public)")
         searchEnded(browser)
     }
 
@@ -160,6 +170,7 @@ class AsyncServiceBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelega
             return
         }
         guard endedBrowser === browser, !isRestartPending else { return }
+        MPDLog.browser.error("Bonjour: browsing for \(self.serviceType, privacy: .public) ended unexpectedly, \(self.discoveredServices.count) services reported as removed")
 
         for service in resolvingServices {
             service.stop()
@@ -182,6 +193,7 @@ class AsyncServiceBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelega
             guard let self else { return }
             self.isRestartPending = false
             guard !self.isStopped else { return }
+            MPDLog.browser.notice("Bonjour: restarting browsing for \(self.serviceType, privacy: .public) (attempt \(self.restartAttempts))")
             let browser = NetServiceBrowser()
             browser.delegate = self
             self.browser = browser

@@ -390,6 +390,8 @@ public class MPDPlayer: PlayerProtocol, ObservableObject {
                                         mpdConnector: mpdConnector,
                                         mpdIdleConnector: mpdIdleConnector)
         self.attributes = resolvedAttributes
+        // Never log the password, nor the settings or attributes as a whole: they contain it.
+        MPDLog.connection.debug("Player created: \(resolvedAttributes.name, privacy: .public) (\(MPDPlayer.uniqueIDForPlayer(host: attributes.host, port: attributes.port, instanceID: attributes.instanceID), privacy: .public)), type \(resolvedType.description, privacy: .public), version \(attributes.version, privacy: .public), connecting to \(ipAddress, privacy: .public):\(attributes.port), manual \(attributes.manual), password set \(!password.isEmpty)")
         Task { [weak self] in
             guard let self else { return }
             let commands = (try? await self.mpdConnector.status.commands()) ?? []
@@ -406,11 +408,13 @@ public class MPDPlayer: PlayerProtocol, ObservableObject {
     
     /// Upon activation, the status object starts monitoring the player status.
     public func activate() {
+        MPDLog.connection.notice("Activating player \(self.uniqueID, privacy: .public)")
         mpdStatus.start()
     }
     
     /// Upon deactivation, the shared status object starts monitoring the player status, and open connections are closed.
     public func deactivate() {
+        MPDLog.connection.notice("Deactivating player \(self.uniqueID, privacy: .public)")
         mpdStatus.stop()
     }
 
@@ -422,6 +426,7 @@ public class MPDPlayer: PlayerProtocol, ObservableObject {
         let ipAddress = connectToIpAddress ? userDefaults.string(forKey: MPDDefaultKey.ipAddress.stringValue(self)) ?? attributes.host : (userDefaults.string(forKey: MPDDefaultKey.discoveredIpAddress.stringValue(self)) ?? attributes.host)
         let password = userDefaults.string(forKey: MPDDefaultKey.password.stringValue(self)) ?? ""
 
+        MPDLog.connection.notice("Connection settings changed for \(self.uniqueID, privacy: .public): connecting to \(ipAddress, privacy: .public):\(self.attributes.port), password set \(!password.isEmpty)")
         let newMpdConnector = MPDConnector(MPDDeviceSettings(ipAddress: ipAddress, port: attributes.port, password: password, connectTimeout: 3, uuid: attributes.uuid, playerName: attributes.name))
         let newMpdIdleConnector = MPDConnector(MPDDeviceSettings(ipAddress: ipAddress, port: attributes.port, password: password, connectTimeout: 3, uuid: attributes.uuid, playerName: attributes.name))
 
@@ -457,6 +462,7 @@ public class MPDPlayer: PlayerProtocol, ObservableObject {
     /// Switch to another type, as chosen in the player settings. The type ends up in the attributes, which the
     /// cover art URLs and the stored player definition are built from.
     func changeType(_ type: MPDType) {
+        MPDLog.connection.info("Player \(self.uniqueID, privacy: .public) type changed from \(self.type.description, privacy: .public) to \(type.description, privacy: .public)")
         self.type = type
         userDefaults.set(type.rawValue, forKey: MPDDefaultKey.MPDType.stringValue(self))
         MPDPlayer.storeDefaults(for: type, settingsID: uniqueID, userDefaults: userDefaults)
@@ -485,10 +491,19 @@ public class MPDPlayer: PlayerProtocol, ObservableObject {
     }
     
     public func finishDiscovery() async throws {
-        let tagTypes = try await mpdConnector.status.tagtypes()
-        let commands = try await mpdConnector.status.commands()
+        let tagTypes: [String]
+        let commands: [String]
+        do {
+            tagTypes = try await mpdConnector.status.tagtypes()
+            commands = try await mpdConnector.status.commands()
+        }
+        catch {
+            MPDLog.connection.error("Connecting to \(self.uniqueID, privacy: .public) failed: \(MPDLog.describe(error), privacy: .public)")
+            throw error
+        }
 
         let version = mpdConnector.version
+        MPDLog.connection.info("Connected to \(self.uniqueID, privacy: .public): MPD protocol version \(version.description, privacy: .public), \(commands.count) commands, \(tagTypes.count) tag types")
         var connectionWarning: String? = nil
         if version < SwiftMPD.MPDConnection.Version("0.19.0") {
             connectionWarning = "MPD version \(version) too low, 0.19.0 required"
@@ -520,6 +535,10 @@ public class MPDPlayer: PlayerProtocol, ObservableObject {
             }
         }
 
+        if let connectionWarning {
+            MPDLog.connection.notice("Player \(self.uniqueID, privacy: .public) has a configuration warning: \(connectionWarning, privacy: .public)")
+        }
+
         await MainActor.run {
             self.commands = commands
             self.version = version.description
@@ -532,7 +551,14 @@ public class MPDPlayer: PlayerProtocol, ObservableObject {
     }
     
     public func ping() async -> Bool {
-        await mpdConnector.ping(close: true)
+        let reachable = await mpdConnector.ping(close: true)
+        if reachable {
+            MPDLog.connection.debug("Ping to \(self.uniqueID, privacy: .public) succeeded")
+        }
+        else {
+            MPDLog.connection.error("Ping to \(self.uniqueID, privacy: .public) failed")
+        }
+        return reachable
     }
     
     @ViewBuilder

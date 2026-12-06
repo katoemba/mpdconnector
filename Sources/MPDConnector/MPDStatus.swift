@@ -33,7 +33,7 @@ import os
 import os.log
 
 public class MPDStatus: StatusProtocol, @unchecked Sendable {
-    static let logger = os.Logger(subsystem: "com.katoemba.mpdconnector", category: "status")
+    static let logger = MPDLog.status
 
     /// Connection to a MPD Player
     private var identification = ""
@@ -119,6 +119,7 @@ public class MPDStatus: StatusProtocol, @unchecked Sendable {
             return
         }
 
+        MPDLog.connection.notice("\(self.identification, privacy: .public): start monitoring")
         isMonitoring = true
         observeConnectionState()
         startIdleLoop(with: mpdIdleConnector)
@@ -148,6 +149,9 @@ public class MPDStatus: StatusProtocol, @unchecked Sendable {
     
     /// Stop monitoring status changes on a player, and close the active connections
     public func stop() {
+        if isMonitoring {
+            MPDLog.connection.notice("\(self.identification, privacy: .public): stop monitoring")
+        }
         isMonitoring = false
         connectionObservers.removeAll()
         elapsedTask?.cancel()
@@ -211,7 +215,7 @@ public class MPDStatus: StatusProtocol, @unchecked Sendable {
     /// can still be in idle mode after an idle command timed out, and in both cases only a fresh
     /// connection recovers.
     private func recoverFromMonitoringFailure(_ error: Error, connector: SwiftMPD.MPDConnector, attempt: Int) async {
-        MPDStatus.logger.info("Status monitoring on \(self.identification, privacy: .public) failed (attempt \(attempt)): \(error.localizedDescription, privacy: .public)")
+        MPDLog.connection.error("Status monitoring on \(self.identification, privacy: .public) failed (attempt \(attempt)), reconnecting in \(MPDStatus.reconnectDelays[min(attempt - 1, MPDStatus.reconnectDelays.count - 1)])s: \(MPDLog.describe(error), privacy: .public)")
 
         setConnectionStatus(.offline)
         await connector.closeConnection()
@@ -232,6 +236,7 @@ public class MPDStatus: StatusProtocol, @unchecked Sendable {
             .sink { [weak self] connected in
                 guard let self, self.isMonitoring, connected == false else { return }
 
+                MPDLog.connection.notice("\(self.identification, privacy: .public): monitoring connection was dropped")
                 self.setConnectionStatus(.offline)
             }
             .store(in: &connectionObservers)
@@ -246,6 +251,7 @@ public class MPDStatus: StatusProtocol, @unchecked Sendable {
         }
         guard changed else { return }
 
+        MPDLog.connection.notice("\(self.identification, privacy: .public): connection status is now \(String(describing: status), privacy: .public)")
         Task {
             await connectionStatusStream.send(status)
         }
@@ -289,6 +295,7 @@ public class MPDStatus: StatusProtocol, @unchecked Sendable {
     /// Swap in new connectors (for example after the user changes the password) without
     /// tearing down the existing status/connection streams that views are subscribed to.
     public func replaceConnectors(mpdConnector: SwiftMPD.MPDConnector, mpdIdleConnector: SwiftMPD.MPDConnector?) {
+        MPDLog.connection.info("\(self.identification, privacy: .public): replacing connectors")
         let oldIdleConnector = self.mpdIdleConnector
         self.mpdConnector = mpdConnector
         self.mpdIdleConnector = mpdIdleConnector
@@ -391,6 +398,7 @@ public class MPDStatus: StatusProtocol, @unchecked Sendable {
     /// way to get rid of connections that have gone stale, for example because the app was
     /// suspended and the sockets were torn down while it wasn't running.
     public func disconnectFromMPD() {
+        MPDLog.connection.notice("\(self.identification, privacy: .public): disconnecting")
         let connector = mpdConnector
         let idleConnector = mpdIdleConnector
 
