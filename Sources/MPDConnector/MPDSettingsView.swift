@@ -177,7 +177,9 @@ public struct MPDSettingsView: View {
                     Spacer()
                     Text(player.userDefaults.string(forKey: MPDDefaultKey.resolvedIpAddress.stringValue(player)) ?? String(localized: "Unknown", bundle: .module))
                         .foregroundColor(.secondary)
+                    #if !os(tvOS)
                         .textSelection(.enabled)
+                    #endif
                 }
                 .accessibilityElement(children: .combine)
 
