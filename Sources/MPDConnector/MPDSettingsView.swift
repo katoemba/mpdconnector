@@ -98,6 +98,22 @@ public struct MPDSettingsView: View {
                 NavigationLink {
                     List {
                         ForEach(MPDType.selectableTypes, id: \.self) { t in
+                            #if os(tvOS)
+                            // Only controls can be focused with the remote, a tap gesture is never triggered.
+                            Button {
+                                selectType(t)
+                            } label: {
+                                HStack {
+                                    Text(String(describing: t))
+                                    Spacer()
+                                    if t == selectedType {
+                                        Image(systemName: "checkmark")
+                                            .accessibilityHidden(true)
+                                    }
+                                }
+                            }
+                            .accessibilityAddTraits(t == selectedType ? .isSelected : [])
+                            #else
                             HStack {
                                 Text(String(describing: t))
                                 Spacer()
@@ -117,6 +133,7 @@ public struct MPDSettingsView: View {
                             .accessibilityAction {
                                 selectType(t)
                             }
+                            #endif
                         }
                     }
                     .navigationTitle(Text("Type", bundle: .module))
@@ -466,6 +483,16 @@ public struct MPDSettingsView: View {
 
                     Spacer()
                 }
+                #elseif os(tvOS)
+                Button(String(localized: "Update Database", bundle: .module)) {
+                    updateDatabase()
+                }
+                .disabled(performingDBAction)
+
+                Button(String(localized: "Rescan", bundle: .module), role: .destructive) {
+                    rescanDatabase()
+                }
+                .disabled(performingDBAction)
                 #endif
             }
 
